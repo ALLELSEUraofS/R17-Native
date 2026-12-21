@@ -1,0 +1,4 @@
+原文からの新規関係候補: {"from": {"kind": "span", "id": "0:1", "perspective": null}, "to": {"kind": "span", "id": "2:3", "perspective": null}, "relation": "到達", "state": "N", "origin": "learned_context", "pattern_edge": "e", "source_ref": "doc:b9f30cde6e7b411ac41ea61650d02a0c033c2018709d11bb4be9b604978bf33b:0:7", "perspective": "observer"}
+助詞と未知語を変更: 星が森へ届く。
+R3循環移動: [('R3:1:0', '競技'), ('R3:8:0', '決着'), ('R3:0:1', '真実'), ('R3:0:8', '現象'), ('R3:1:1', '捜査'), ('R3:1:8', '科学'), ('R3:8:1', '解決'), ('R3:8:8', '対処')]
+確認済み規則: []

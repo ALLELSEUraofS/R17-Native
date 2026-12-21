@@ -1,0 +1,13 @@
+{
+  "arrow-reasoner-v0.4-pre3-review/cce.py": "3eb68b42f2fea2a4183d517fcb541b5ffb58e357caedc30677259d8241d9b035",
+  "arrow-reasoner-v0.4-pre3-review/reasoner.py": "7ee7be54ad5a02221b457f0c9a899023c7a8b44f2ce16c2301c4682ba59ce44c",
+  "arrow-reasoner-v0.4-pre3-review/arrowgraph.py": "cde3cbda4de39ced55bf9f096821380a821540e93dfb8f95b8971ac8815887a7",
+  "arrow-reasoner-v0.4-pre3-review/chaosgate.py": "f127b3d552a3feae58e9d3f6baaaa35fb28ffd2528f136da17b17567c9c183c7",
+  "arrow-reasoner-v0.4-pre3-review/ladder_core.py": "2ad1c82e68a32ffd4725068bc9b6498f2a5032da2057fbea0b5c631060369345",
+  "arrow-reasoner-v0.4-pre3-review/semantic_audit.py": "d9d55ffe49eb883c3151290842b55c5db74cc9409e20461afe1eb320fa48a92c",
+  "arrow-reasoner-v0.4-pre3-review/audit_review.py": "f53b1e37f810dcfc44782042b9fcb0b853cb3185ae4e594bd13264bd8107c1c2",
+  "arrow-reasoner-v0.4-pre3-review/learner.py": "6de4eec9fd37f658b5992d19fcce20b3d0d1b9d5324a9535d35112664753a60d",
+  "R17-humor-baseline-v0.1/humor_baseline.py": "10b3511c07a855095c56a4a78d9b91b2875313bfeee868168db60f2cf317e487",
+  "R17-humor-baseline-v0.1/reference/heartful_core.py": "d4ef985c82ba897b06fee39e0e358ac249d0be6b6f5bf7108654a24142359c3e",
+  "R17-output-baseline-v0.1/output_baseline.py": "d2c87ff3744571d418bc567fb8698ba55c96bd4007e091ec4cc4379efceae1bb"
+}

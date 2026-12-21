@@ -1,0 +1,18 @@
+test_arbitrary_shape_composition_n (test_active_cce.Integration.test_arbitrary_shape_composition_n) ... ok
+test_flow_and_no_writes (test_active_cce.Integration.test_flow_and_no_writes) ... ok
+test_n_edge_and_reverse (test_active_cce.Integration.test_n_edge_and_reverse) ... ok
+test_no_knowledge_still_r3 (test_active_cce.Integration.test_no_knowledge_still_r3) ... ok
+test_non_japanese_reverse_pattern (test_active_cce.Integration.test_non_japanese_reverse_pattern) ... ok
+test_particle_changes_generated_text (test_active_cce.Integration.test_particle_changes_generated_text) ... ok
+test_particles_boundary_direction (test_active_cce.Integration.test_particles_boundary_direction) ... ok
+test_pattern_transfer_unseen_words (test_active_cce.Integration.test_pattern_transfer_unseen_words) ... ok
+test_perspectives (test_active_cce.Integration.test_perspectives) ... ok
+test_projection (test_active_cce.Integration.test_projection) ... ok
+test_r3_wrap_and_proto_distinct (test_active_cce.Integration.test_r3_wrap_and_proto_distinct) ... ok
+test_weight_and_f_b_kept (test_active_cce.Integration.test_weight_and_f_b_kept) ... ok
+test_weight_priority (test_active_cce.Integration.test_weight_priority) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.328s
+
+OK

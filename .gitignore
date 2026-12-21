@@ -1,0 +1,9 @@
+# Never accidentally publish training data or environment credentials.
+documents/
+state/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+*.npz
+*.sqlite3

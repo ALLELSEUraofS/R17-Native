@@ -1,0 +1,6 @@
+[
+  {"id":"gate1","op":"gate","args":{"name":"New_And","states":["T","B"]}},
+  {"id":"gate2","op":"gate","args":{"name":"X_rev","states":[{"$ref":"gate1.state"}]}},
+  {"id":"ladder70","op":"ladder","args":{"value":35,"src":70,"dst":566,"mode":"neutral"}},
+  {"id":"ladder566","op":"ladder","args":{"value":{"$ref":"ladder70.value"},"src":{"$ref":"ladder70.scale"},"dst":3754,"mode":"upbias"}}
+]

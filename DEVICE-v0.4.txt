@@ -1,0 +1,6 @@
+CPU: NumPy; GPU: PyTorch; BOTH: graph & semantic board on CPU, dense native recurrence/decoder on GPU.
+./enok devices
+./enok train --CPU|--GPU|--BOTH --steps 1000 --grow 0
+./enok board "恐怖から混沌へ" --CPU
+./enok chat --CPU (then :board)
+--board-off: direct field ablation (legacy DSG board path remains)
