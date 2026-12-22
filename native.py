@@ -155,6 +155,8 @@ class Bridge:
     def __init__(self):
         self.mate = None
         self.error = None
+        # V30 is an explicit opt-in; preserve the legacy route by default.
+        self.arrow_v30 = os.environ.get("R17_ARROW_V30") == "1"
         folder = ROOT / "legacy/core/affinity/core/dsg"
         try:
             sys.path.insert(0, str(folder / "engines"))
@@ -220,15 +222,21 @@ class Bridge:
         return result[:256]
 
     def observe(self, text, affinity=0.0, dialogue=0.0):
+        if self.arrow_v30:
+            from arrow_v30.bridge import capture, append
+            append(STATE / "arrow-v30.jsonl", capture(text, metadata={
+                "affinity": affinity, "dialogue": dialogue,
+                "source": "native.bridge", "legacy_hints_enabled": False}))
         if self.mate is None:
             return self.frame(None, affinity, dialogue), []
         try:
             p = self.mate.run(text)
             candidates = [p.get("input", {}).get("candidates", []), p.get("exploration", {})]
-            links = self.links(candidates, 5)
+            links = [] if self.arrow_v30 else self.links(candidates, 5)
             try:
                 cce = self.mate.cce_view()
-                links += self.links(cce, 6)
+                if not self.arrow_v30:
+                    links += self.links(cce, 6)
             except Exception as e:
                 cce = {"error": str(e)}
             with (STATE / "bridge.jsonl").open("a", encoding="utf-8") as out:
