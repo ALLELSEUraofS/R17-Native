@@ -11,8 +11,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from urllib.request import Request, build_opener, HTTPRedirectHandler
-from urllib.parse import urlsplit
+
 
 import numpy as np
 import r17_board as sb
@@ -25,7 +24,6 @@ STATE = ROOT / "state"
 CORPUS = STATE / "corpus"
 FEEDBACK = STATE / "feedback.jsonl"
 MODEL = STATE / "model.npz"
-PEERS = STATE / "peers.json"
 STATE.mkdir(exist_ok=True)
 CORPUS.mkdir(exist_ok=True)
 SPECIAL = ["<BOS>", "<EOS>", "<DOC>", "<USER>", "<MATE>"]
@@ -849,62 +847,8 @@ def mail(args):
         print("mate>", answer)
         print("mail:", mid)
 
-def peers():
-    return json.loads(PEERS.read_text(encoding="utf-8")) if PEERS.exists() else {}
-
-def peer_add(args):
-    url = urlsplit(args.endpoint)
-    if url.username or url.password or not url.hostname:
-        raise SystemExit("invalid endpoint")
-    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")):
-        raise SystemExit("HTTPSまたはloopbackのみ使用可能")
-    if args.key_env and not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", args.key_env):
-        raise SystemExit("invalid key environment variable")
-    data = peers()
-    data[args.name] = {"endpoint": args.endpoint, "model": args.model, "key_env": args.key_env}
-    atomic_json(PEERS, data)
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-def external(peer, messages):
-    headers = {"Content-Type": "application/json"}
-    env = peer.get("key_env")
-    if env:
-        key = os.environ.get(env)
-        if not key:
-            raise SystemExit(f"環境変数 {env} を設定してください")
-        headers["Authorization"] = "Bearer "+key
-    req = Request(peer["endpoint"], data=json.dumps({"model": peer["model"], "messages": messages, "stream": False}).encode("utf-8"), headers=headers, method="POST")
-    with build_opener(NoRedirect()).open(req, timeout=120) as response:
-        raw = response.read(2097153)
-    if len(raw) > 2097152:
-        raise ValueError("response too large")
-    return json.loads(raw)["choices"][0]["message"]["content"]
-
-def ai(args):
-    config = peers().get(args.name)
-    if config is None:
-        raise SystemExit("先に peer add で接続先を登録してください")
-    if not 1 <= args.rounds <= 6:
-        raise SystemExit("rounds: 1..6")
-
-    model = Native.load()
-    model.board_enabled = not args.board_off
-    model.use_device(args.device)
-    bridge = Bridge()
-    history = []
-    messages = [{"role": "user", "content": args.text}]
-    for i in range(args.rounds):
-        answer = external(config, messages)
-        print(args.name+">", answer)
-        mail_send(args.name, "mate", "AI dialogue", answer)
-        native = reply(model, bridge, answer, history)
-        print("mate>", native)
-        mail_send("mate", args.name, "AI dialogue", native)
-        history.append((answer, native))
-        messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": native}]
+# Native inference is local: no external AI HTTP transport or peer/ai CLI.
+# Keep local mail and reasoning modules independent of external model services.
 
 def lex_command(args):
     ledger=lx.Ledger(STATE)
@@ -1039,22 +983,6 @@ def main():
     p.add_argument("text")
     device_options(p)
 
-    p = sub.add_parser("peer")
-    ps = p.add_subparsers(dest="action", required=True)
-    add = ps.add_parser("add")
-    add.add_argument("name")
-    add.add_argument("endpoint")
-    add.add_argument("model")
-    add.add_argument("--key-env", default="")
-    ps.add_parser("list")
-
-    p = sub.add_parser("ai")
-    device_options(p)
-    p.add_argument("--board-off", action="store_true", help="disable direct board field for comparison")
-    p.add_argument("name")
-    p.add_argument("text")
-    p.add_argument("--rounds", type=int, default=1)
-
     p = sub.add_parser("mail")
     ms = p.add_subparsers(dest="action", required=True)
     q = ms.add_parser("send")
@@ -1121,13 +1049,6 @@ def main():
             print("semantic board:", f"{sb.HEIGHT}x{sb.WIDTH}, recurrent torus")
             print("board parameters:", sum(m.p[k].size for k in sb.KEYS))
             print("board readout norm:", float(np.linalg.norm(m.p["B_out"])))
-    elif a.cmd == "peer":
-        if a.action == "add":
-            peer_add(a)
-        else:
-            print(json.dumps(peers(), ensure_ascii=False, indent=2))
-    elif a.cmd == "ai":
-        ai(a)
     elif a.cmd == "mail":
         mail(a)
 
