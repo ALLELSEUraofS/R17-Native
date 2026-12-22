@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import r17_board as sb
 import r17_lex as lx
+import r17_reasoning09a as r09
 from r17_device import DeviceEngine, DeviceUnavailable, device_options, show_devices, check_device
 
 os.umask(0o077)
@@ -307,6 +308,7 @@ class Native:
         self.dim = dim
         self.hidden = hidden
         self.steps = 0
+        self.reasoning_gate = r09.LossGate()
         self._device_engine = None
         self.rng = np.random.default_rng(seed)
         n = len(vocab.tokens)
@@ -321,6 +323,7 @@ class Native:
             "c": np.zeros(n, np.float32),
         }
         sb.initialize(self.p, self.rng, dim, hidden)
+        self.p["R09_in"] = np.zeros((len(r09.FEATURE_KEYS), hidden), np.float32)
         self.board_enabled = True
         self.last_board = None
         self.acc = {k: np.zeros_like(v) for k, v in self.p.items()}
@@ -389,7 +392,7 @@ class Native:
                 np.zeros((batch, R, self.dim), np.float32),
                 np.zeros((batch, sb.N), np.float32))
 
-    def forward(self, x, f, h0, g0, s0, anchor, neighbors=None, weights=None):
+    def forward(self, x, f, h0, g0, s0, anchor, neighbors=None, weights=None, structure=None):
         p = self.p
         neighbors = self.neighbors if neighbors is None else neighbors
         weights = self.weights if weights is None else weights
@@ -404,15 +407,17 @@ class Native:
             pre = pre + (field @ p["B_out"])/math.sqrt(sb.N)
         else:
             field, moves = np.zeros_like(s0), ()
+        if structure is not None:
+            pre = pre + structure @ p["R09_in"]
         h = np.tanh(pre)
         logits = h @ p["O"] + p["c"]
-        return logits, h, g, field, (x, ni, nw, z, h0, h, s0, field, moves)
+        return logits, h, g, field, (x, ni, nw, z, h0, h, s0, field, moves, structure)
 
-    def train_batch(self, xs, ys, masks, frames, rate, anchors=None):
+    def train_batch(self, xs, ys, masks, frames, rate, anchors=None, structures=None):
         if anchors is None:
             anchors = sb.anchors_for_batch(self.vocab, xs)
         if self._device_engine is not None:
-            return self._device_engine.train_batch(xs, ys, masks, frames, rate, anchors)
+            return self._device_engine.train_batch(xs, ys, masks, frames, rate, anchors, structures)
         p = self.p
         batch, steps = xs.shape
         h, g, field = self.zero(batch)
@@ -421,7 +426,8 @@ class Native:
         count = max(float(masks.sum()), 1)
         for t in range(steps):
             logits, h, g, field, cache = self.forward(
-                xs[:, t], frames, h, g, field, anchors[:, t])
+                xs[:, t], frames[:, t] if frames.ndim == 3 else frames, h, g, field, anchors[:, t],
+                structure=structures[:, t] if structures is not None else None)
             logits -= logits.max(axis=1, keepdims=True)
             probs = np.exp(logits)
             probs /= probs.sum(axis=1, keepdims=True)
@@ -435,11 +441,13 @@ class Native:
         dg = np.zeros_like(g)
         ds = np.zeros_like(field)
         for cache, dy in reversed(stack):
-            x, ni, nw, z, h0, h, s0, field, moves = cache
+            x, ni, nw, z, h0, h, s0, field, moves, structure = cache
             grads["O"] += h.T @ dy
             grads["c"] += dy.sum(axis=0)
             dh += dy @ p["O"].T
             da = dh * (1-h*h)
+            if structure is not None:
+                grads["R09_in"] += structure.T @ da
             grads["W"] += z.T @ da
             grads["H"] += h0.T @ da
             grads["b"] += da.sum(axis=0)
@@ -461,6 +469,8 @@ class Native:
         norm = math.sqrt(sum(float((v*v).sum()) for v in grads.values()))
         clip = min(1.0, 5.0/max(norm, 1e-8))
         for k in p:
+            if k == "R09_in" and structures is None:
+                continue
             if not self.board_enabled and k in sb.KEYS:
                 continue
             d = grads[k] * clip
@@ -475,7 +485,9 @@ class Native:
             self._device_engine.sync()
         tmp = MODEL.with_suffix(".tmp")
         metadata = json.dumps({"tokens": self.vocab.tokens, "dim": self.dim, "hidden": self.hidden, "steps": self.steps, "relations": RELATIONS, "model_version": 4,
-                               "semantic_board": {"words": sb.WORDS, "moves": sb.MOVES}}, ensure_ascii=False)
+                               "semantic_board": {"words": sb.WORDS, "moves": sb.MOVES},
+                               "reasoning_09a": self.reasoning_gate.export(),
+                               "reasoning_feature_keys": r09.FEATURE_KEYS}, ensure_ascii=False)
         with tmp.open("wb") as out:
             np.savez_compressed(out, metadata=np.array(metadata), neighbors=self.neighbors, weights=self.weights, **self.p, **{"acc_"+k: v for k, v in self.acc.items()})
         os.replace(tmp, MODEL)
@@ -488,6 +500,7 @@ class Native:
             meta = json.loads(str(d["metadata"].item()))
             obj = cls(Vocab(meta["tokens"]), d["neighbors"], d["weights"], meta["dim"], meta["hidden"])
             obj.steps = meta["steps"]
+            obj.reasoning_gate = r09.LossGate(meta.get("reasoning_09a"))
             present = [k in d for k in sb.KEYS]
             if any(present) and not all(present):
                 raise ValueError("incomplete semantic-board checkpoint")
@@ -500,7 +513,11 @@ class Native:
                 # Zero board readout makes first prediction identical to v0.3.
                 sb.initialize(obj.p, obj.rng, obj.dim, obj.hidden, migrated=True)
                 obj.acc.update({k: np.zeros_like(obj.p[k]) for k in sb.KEYS})
+            if "R09_in" in d and tuple(meta.get("reasoning_feature_keys", ())) != r09.FEATURE_KEYS:
+                raise ValueError("reasoning feature schema differs")
             for k in obj.p:
+                if k == "R09_in" and k not in d:
+                    continue  # exact warm start from pre-0.9a checkpoint
                 if k in sb.KEYS and not all(present):
                     continue
                 if d[k].shape != obj.p[k].shape or d["acc_"+k].shape != obj.acc[k].shape:
@@ -557,11 +574,11 @@ class Native:
 
     def generate(self, prompt, frame, links=(),
                  history=(), limit=100, temperature=0.8,
-                 dialogue=True):
+                 dialogue=True, reasoning=None):
 
         if self._device_engine is not None:
             return self._device_engine.generate(
-                prompt, frame, links, history, limit, temperature, dialogue
+                prompt, frame, links, history, limit, temperature, dialogue, reasoning
             )
 
         if temperature <= 0:
@@ -583,6 +600,7 @@ class Native:
                 np.array([token]), f, h, g, field,
                 stream.step(token)[None,:], neighbors, weights)
         output = []
+        structural = None
         for _ in range(limit):
             scores = logits[0].astype(np.float64)
             scores[[BOS, DOC, USER, MATE]] = -np.inf
@@ -595,9 +613,16 @@ class Native:
             if token == EOS:
                 break
             output.append(token)
+            if reasoning is not None:
+                update = reasoning(output)
+                if update is not None:
+                    next_frame, next_links, next_structure = update
+                    structural = np.asarray(next_structure, np.float32).reshape(1, -1)
+                    f = np.asarray(next_frame, np.float32).reshape(1, F)
+                    neighbors, weights = self.runtime_graph(next_links)
             logits, h, g, field, _ = self.forward(
                 np.array([token]), f, h, g, field,
-                stream.step(token)[None,:], neighbors, weights)
+                stream.step(token)[None,:], neighbors, weights, structure=structural)
         self.last_board = field[0].copy() if self.board_enabled else None
         return self.vocab.decode(output)
 
@@ -690,6 +715,12 @@ def train(args):
         model.weights = weights
     else:
         model = Native(vocab, neighbors, weights, hidden=args.hidden)
+    model.reasoning_gate = r09.LossGate(model.reasoning_gate.export(),
+                                           threshold=args.reasoning_loss, window=args.reasoning_window)
+    if args.reasoning_every < 1:
+        raise ValueError("reasoning every must be positive")
+    reasoner = r09.IntermediateReasoner(bridge, STATE, stride=args.reasoning_stride)
+    print("reasoning 0.9a:", args.reasoning, model.reasoning_gate.export())
     sizes = np.array([len(s)-1 for s, _ in samples], dtype=np.float64)
     sizes /= sizes.sum()
 
@@ -721,7 +752,31 @@ def train(args):
             masks[b, :n] = 1
             frames[b] = frame
         anchors = sb.anchors_for_batch(model.vocab, xs, prefixes)
-        loss = model.train_batch(xs, ys, masks, frames, args.rate, anchors)
+        structures = None
+        # A bounded intervention inside a training window. No target or future
+        # part of that window is passed to the intermediate reasoner.
+        if model.reasoning_gate.enabled(args.reasoning) and model.steps % args.reasoning_every == 0:
+            b = (model.steps // args.reasoning_every) % args.batch
+            valid = int(masks[b].sum())
+            mid = valid // 2
+            if mid > 0 and mid < valid:
+                seq, old_frame = samples[selected[b]]
+                consumed = list(prefixes[b]) + list(xs[b, :mid])
+                prefix = model.vocab.decode(consumed)
+                update = reasoner.step(prefix, affinity=float(old_frame[0]),
+                                       dialogue=float(old_frame[1]), stage="training",
+                                       segments=r09.typed_prefix(model.vocab, consumed))
+                if update is not None:
+                    next_frame, _, next_structure = update
+                    structures = np.zeros((args.batch, args.length, len(r09.FEATURE_KEYS)), np.float32)
+                    structures[b, mid:] = next_structure
+                    frames = np.repeat(frames[:, None, :], args.length, axis=1)
+                    frames[b, :mid] = Bridge.frame(None, float(old_frame[0]), float(old_frame[1]))
+                    frames[b, mid:] = next_frame
+        loss = model.train_batch(xs, ys, masks, frames, args.rate, anchors, structures)
+        if args.reasoning == "auto" and model.reasoning_gate.observe(loss, model.steps):
+            print("reasoning 0.9a ON: step", model.steps, "mean loss",
+                  round(model.reasoning_gate.mean, 5), flush=True)
         if (i+1) % 20 == 0 or i == 0:
             print("step:", model.steps, "loss:", round(loss, 5), flush=True)
         if (i+1) % 100 == 0:
@@ -729,15 +784,22 @@ def train(args):
     model.save()
     print("saved:", MODEL)
 
-def reply(model, bridge, text, history=(), affinity=1.0, tokens=100, temperature=0.8):
+def reply(model, bridge, text, history=(), affinity=1.0, tokens=100, temperature=0.8,
+          reasoner=None):
     frame, links = bridge.observe(text, affinity, 1.0)
-    return model.generate(text, frame, links, history=history, limit=tokens, temperature=temperature)
+    callback = None if reasoner is None else reasoner.generation_callback(
+        text, model.vocab, affinity=affinity, dialogue=1.0)
+    return model.generate(text, frame, links, history=history, limit=tokens,
+                          temperature=temperature, reasoning=callback)
 
 def chat(args):
     model = Native.load()
     model.board_enabled = not args.board_off
     model.use_device(args.device)
     bridge = Bridge()
+    reasoner = (r09.IntermediateReasoner(bridge, STATE, stride=args.reasoning_stride)
+                if model.reasoning_gate.enabled(args.reasoning) else None)
+    print("reasoning 0.9a:", "ON" if reasoner else "OFF")
     history = []
     last = None
     print("owner <-> R17 native")
@@ -793,7 +855,7 @@ def chat(args):
             continue
         if not text.strip():
             continue
-        answer = reply(model, bridge, text, history, args.affinity, args.tokens, args.temperature)
+        answer = reply(model, bridge, text, history, args.affinity, args.tokens, args.temperature, reasoner)
         print("mate>", answer)
         last = text
         history.append((text, answer))
@@ -996,6 +1058,7 @@ def main():
 
     p = sub.add_parser("train")
     device_options(p)
+    r09.options(p, train=True)
     p.add_argument("--board-off", action="store_true", help="disable direct board field for comparison")
     p.add_argument("--steps", type=int, default=400)
     p.add_argument("--batch", type=int, default=8)
@@ -1018,6 +1081,7 @@ def main():
 
     p = sub.add_parser("chat")
     device_options(p)
+    r09.options(p)
     p.add_argument("--board-off", action="store_true", help="disable direct board field for comparison")
     p.add_argument("--affinity", type=float, default=1.0)
     p.add_argument("--tokens", type=int, default=100)
@@ -1025,6 +1089,7 @@ def main():
 
     p = sub.add_parser("generate")
     device_options(p)
+    r09.options(p)
     p.add_argument("--board-off", action="store_true", help="disable direct board field for comparison")
     p.add_argument("text")
     p.add_argument("--tokens", type=int, default=100)
@@ -1091,8 +1156,13 @@ def main():
         model = Native.load()
         model.board_enabled = not a.board_off
         model.use_device(a.device)
-        f, links = Bridge().observe(a.text)
-        print(model.generate(a.text, f, links, dialogue=False, limit=a.tokens))
+        bridge = Bridge()
+        f, links = bridge.observe(a.text)
+        callback = None
+        if model.reasoning_gate.enabled(a.reasoning):
+            reasoner = r09.IntermediateReasoner(bridge, STATE, stride=a.reasoning_stride)
+            callback = reasoner.generation_callback(a.text, model.vocab)
+        print(model.generate(a.text, f, links, dialogue=False, limit=a.tokens, reasoning=callback))
     elif a.cmd == "devices":
         show_devices()
     elif a.cmd == "board":
@@ -1114,6 +1184,7 @@ def main():
         if MODEL.exists():
             m = Native.load()
             print("learning steps:", m.steps)
+            print("reasoning 0.9a:", m.reasoning_gate.export())
             print("vocabulary:", len(m.vocab.tokens))
             print("relation channels:", RELATIONS)
             print("graph links:", int(np.count_nonzero(m.weights)))

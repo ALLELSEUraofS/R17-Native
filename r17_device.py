@@ -132,7 +132,7 @@ class DeviceEngine:
             t.zeros((batch, sb.N), dtype=t.float32, device=self.graph_dev)
         )
 
-    def _forward(self, x, frame, h0, g0, s0, anchor, neighbors, weights):
+    def _forward(self, x, frame, h0, g0, s0, anchor, neighbors, weights, structure=None):
         p = self.p
         ni = neighbors[x]
         nw = weights[x]
@@ -155,11 +155,13 @@ class DeviceEngine:
             pre = pre + (field.to(self.accel) @ p["B_out"])/math.sqrt(sb.N)
         else:
             field = self.t.zeros_like(s0)
+        if structure is not None:
+            pre = pre + structure.to(self.accel) @ p["R09_in"]
         h = self.t.tanh(pre)
         logits = h @ p["O"] + p["c"]
         return logits, h, g, field
 
-    def train_batch(self, xs, ys, masks, frames, rate, anchors=None):
+    def train_batch(self, xs, ys, masks, frames, rate, anchors=None, structures=None):
         t = self.t
         import torch.nn.functional as F
         batch, steps = xs.shape
@@ -170,6 +172,8 @@ class DeviceEngine:
         if anchors is None:
             anchors = sb.anchors_for_batch(self.model.vocab, xs)
         anchors = t.as_tensor(anchors, dtype=t.float32, device=self.graph_dev)
+        if structures is not None:
+            structures = t.as_tensor(structures, dtype=t.float32, device=self.accel)
 
         for p in self.p.values():
             p.grad = None
@@ -179,8 +183,9 @@ class DeviceEngine:
 
         for i in range(steps):
             logits, h, g, field = self._forward(
-                x[:, i], frame, h, g, field, anchors[:,i],
-                self.neighbors, self.weights
+                x[:, i], frame[:, i] if frame.ndim == 3 else frame, h, g, field, anchors[:,i],
+                self.neighbors, self.weights,
+                structure=structures[:, i] if structures is not None else None
             )
             loss = loss + (F.cross_entropy(
                 logits, y[:, i], reduction="none"
@@ -238,7 +243,7 @@ class DeviceEngine:
         return {"tokens":len(target),"mean_logp":total/len(target)}
 
     def generate(self, prompt, frame, links=(), history=(), limit=100,
-                 temperature=0.8, dialogue=True):
+                 temperature=0.8, dialogue=True, reasoning=None):
         if temperature <= 0:
             raise ValueError("temperature must be positive")
 
@@ -268,6 +273,7 @@ class DeviceEngine:
         h, g, field = self.zero(1)
         stream = sb.AnchorStream(m.vocab)
         output = []
+        structural = None
         with t.no_grad():
             for token in ids:
                 x = t.tensor([token], dtype=t.long, device=self.graph_dev)
@@ -286,9 +292,19 @@ class DeviceEngine:
                 if token == EOS:
                     break
                 output.append(token)
+                if reasoning is not None:
+                    update = reasoning(output)
+                    if update is not None:
+                        next_frame, next_links, next_structure = update
+                        structural = t.as_tensor(next_structure, dtype=t.float32, device=self.accel).reshape(1, -1)
+                        f = t.as_tensor(next_frame, dtype=t.float32, device=self.graph_dev).reshape(1, -1)
+                        if next_links:
+                            ni, nw = self._graph(*m.runtime_graph(next_links))
+                        else:
+                            ni, nw = self.neighbors, self.weights
                 x = t.tensor([token], dtype=t.long, device=self.graph_dev)
                 anchor = t.as_tensor(stream.step(token)[None,:],
                                      dtype=t.float32, device=self.graph_dev)
-                logits, h, g, field = self._forward(x, f, h, g, field, anchor, ni, nw)
+                logits, h, g, field = self._forward(x, f, h, g, field, anchor, ni, nw, structure=structural)
         m.last_board = field[0].detach().cpu().numpy().copy() if m.board_enabled else None
         return m.vocab.decode(output)
