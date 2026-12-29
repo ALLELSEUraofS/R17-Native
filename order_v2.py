@@ -4,7 +4,9 @@ Existing modules and defaults are untouched. This layer puts the pieces in
 the intended order:
 
 0. Subjects/standpoints first: who exists, who decides.
-1. Provenance: originals, sources, history are kept, never flattened first.
+1. Provenance as traceability, not immutability: texts and IDs may move,
+   change, and be renumbered; what is kept is the chain of where they came
+   from and what they became. "Never move" is not a requirement.
 2. Meaning coordinates: semantic_board_chain (distance, balance).
 3. Relation/grammar chains: paths, strength, and provenance are kept;
    nothing is truncated by frequency or renormalized away.
@@ -56,13 +58,27 @@ class Source:
         self.sha256 = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
 
 class Provenance:
-    """Originals kept whole, in arrival order, with origin and subject."""
+    """Traceability, not immutability. Texts may be revised and IDs may be
+    renumbered; every move is recorded as a chain step so nothing becomes
+    untraceable. Freezing the original is not required and not done."""
     def __init__(self):
         self.sources = []
+        self.history = []  # (kind, detail) chain of moves/revisions
     def add(self, text, origin, subject=""):
         src = Source(text, origin, subject)
         self.sources.append(src)
+        self.history.append(("add", src.sha256, origin))
         return src
+    def revise(self, src, new_text, by_subject=""):
+        old = src.sha256
+        src.text = new_text
+        src.sha256 = hashlib.sha256(new_text.encode("utf-8")).hexdigest()
+        self.history.append(("revise", old, src.sha256, by_subject))
+        return src
+    def renumber(self, id_map, by_subject=""):
+        """IDs may move. The map is the record; nothing is frozen."""
+        self.history.append(("renumber", dict(id_map), by_subject))
+        return id_map
 
 # 3. Relation / grammar chains ------------------------------------------------
 @dataclass
