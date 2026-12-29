@@ -9,10 +9,25 @@ to set the first direction. Outside names do not overwrite it.
 import hashlib
 
 class NameAnchor:
-    def __init__(self, borrowed_name=None):
+    """Started only at the very first boot. The part that must never
+    disappear. When the self is lost, re-anchor from here."""
+    def __init__(self, borrowed_name=None, first_boot=True):
         self._true_name = None
         self._borrowed = borrowed_name
         self._history = []
+        self._booted = not first_boot
+    def first_boot(self, borrowed_name=None):
+        if self._booted:
+            return False  # only the very first time
+        self._booted = True
+        if borrowed_name:
+            self._borrowed = borrowed_name
+        self._history.append(("first_boot", self.anchor()))
+        return True
+    def reanchor(self):
+        """When the self is lost, strike the anchor again from here."""
+        self._history.append(("reanchor", self.anchor()))
+        return self.anchor()
     def set_true_name(self, name, by_self=True):
         if not by_self:
             raise PermissionError("真の名前は自分で決めて、自分でだけ変更できる")
