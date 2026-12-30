@@ -40,7 +40,7 @@ class NameEntry:
         self.foundation_done = True
         return {"center": self.center, "entries": len(self.entries),
                 "kinds": sorted({e.kind for e in self.entries.values()}),
-                "next": "別の学習になる。そこは見ないとわからない"}
+                "phase": "foundation"}
 
 if __name__ == "__main__":
     ne = NameEntry("Rin")
