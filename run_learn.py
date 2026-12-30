@@ -13,6 +13,7 @@ from pathlib import Path
 from tokenize_keep_symbols import tokenize_en
 from tetrahedron import relative_carve
 from tendency import Tendency, TendencyMemory, Turn
+from initial_learning import load_documents
 
 def load_state(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -53,11 +54,26 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--state", default="state/foundation.json")
     p.add_argument("--once", default=None)
+    p.add_argument("--auto", action="store_true", help="automatic learning over documents/")
+    p.add_argument("--documents", default="documents")
+    p.add_argument("--epochs", type=int, default=1)
     args = p.parse_args()
     data, links = load_state(args.state)
     center = data["foundation"]["center"]
     memory = TendencyMemory()
     print(f"ordinary learning: center={center} links={len(links)}")
+    if args.auto:
+        texts = load_documents(args.documents)
+        for epoch in range(1, args.epochs + 1):
+            for idx, text in enumerate(texts, 1):
+                words = text.split()
+                chunks = [" ".join(words[i:i+200]) for i in range(0, len(words), 200)] or [text]
+                for chunk in chunks:
+                    cycle(chunk, center, links, memory)
+                print(f"epoch {epoch} [{idx}/{len(texts)}] links={len(links)}", flush=True)
+                save_state(args.state, data, links)
+        print("automatic learning done, links:", len(links))
+        return 0
     if args.once:
         print("reply candidates:", cycle(args.once, center, links, memory))
         save_state(args.state, data, links)
