@@ -10,10 +10,26 @@ Order inside initial learning:
   name anchor -> foundation network -> hand over to the DSG cycle.
 Symbols are kept as nodes. English first. Carving strength is relative.
 """
+from pathlib import Path
 from name_anchor import NameAnchor
 from tetrahedron import Tetrahedron, relative_carve
 from tokenize_keep_symbols import tokenize_en, tokenize_ja
 from tendency import Tendency, TendencyMemory, Turn
+
+def load_documents(folder="documents"):
+    """First knowledge comes from the documents folder, as before.
+    UTF-8 texts only; non-UTF8 files are skipped, not blown away."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    texts = []
+    for file in sorted(folder.rglob("*")):
+        if file.is_file():
+            try:
+                texts.append(file.read_text(encoding="utf-8"))
+            except UnicodeDecodeError:
+                continue
+    return texts
 
 class InitialLearning:
     def __init__(self, borrowed_name):
@@ -24,7 +40,9 @@ class InitialLearning:
         self.tetra = Tetrahedron()
         self.done = False
 
-    def run(self, initial_texts, lang="en"):
+    def run(self, initial_texts=None, lang="en", documents="documents"):
+        if initial_texts is None:
+            initial_texts = load_documents(documents)
         if self.done:
             return None  # initial learning happens once
         if not self.anchor.first_boot(self.borrowed_name):
