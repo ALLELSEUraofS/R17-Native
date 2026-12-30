@@ -46,12 +46,14 @@ class TendencyMemory:
         self.weights = defaultdict(float)
         self.tendency_history = []
         self.decay, self.learn = decay, learn
-    def interact(self, turn, active_nodes):
-        for a in active_nodes:
-            for b in active_nodes:
-                if a < b:
-                    self.weights[(a, b)] = (self.weights[(a, b)] * self.decay
-                                            + self.learn)
+    def interact(self, turn, active_nodes, window=8):
+        # co-active within a window only; all-pairs over a whole document
+        # is O(n^2) and stalls initial learning invisibly
+        nodes = list(dict.fromkeys(active_nodes))
+        for i, a in enumerate(nodes):
+            for b in nodes[i+1:i+1+window]:
+                key = tuple(sorted((a, b)))
+                self.weights[key] = self.weights.get(key, 0.0) * self.decay + self.learn
         self.tendency_history.append(turn)
     def association(self, a, b):
         return self.weights.get(tuple(sorted((a, b))), 0.0)

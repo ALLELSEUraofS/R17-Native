@@ -49,8 +49,9 @@ class InitialLearning:
             return None
         name_tokens = tokenize_en(self.borrowed_name) if lang == "en" else tokenize_ja(self.borrowed_name)
         center = name_tokens[0] if name_tokens else self.borrowed_name
-        for text in initial_texts:
+        for idx, text in enumerate(initial_texts, 1):
             tokens = tokenize_en(text) if lang == "en" else tokenize_ja(text)
+            print(f"[{idx}/{len(initial_texts)}] tokens={len(tokens)} links={len(self.links)}", flush=True)
             # carve around the name: center linked to every initial token,
             # and consecutive tokens linked to each other (chains)
             pairs = [(center, t) for t in tokens if t != center]
