@@ -1,82 +1,201 @@
-"""Ordinary learning after initial learning.
+"""Ordinary learning after initial learning. Version 0.9.
 
-Loads state/foundation.json, then each conversation turn carves meaning
-links and tendency into the same network, traces reply candidates from
-the carved links, and saves the updated state. Learning and replying
-are the same cycle: hear -> carve -> trace -> reply -> carve result.
+Movement, not form: links are a directed adjacency list, each turn
+records its chain movement (board centroid trajectory, row transitions,
+path length), and reply candidates are chosen by link strength plus
+closeness to the recent movement pattern. Tendency memory persists in
+the state. Saving is interval-based and unsorted, so automatic learning
+does not stall on full-link scans or full sorts.
+
 Usage:
   python3 run_learn.py
   python3 run_learn.py --once "hello !"
+  python3 run_learn.py --auto --epochs 1
 """
-import argparse, json
+import argparse, json, math
+from collections import defaultdict
 from pathlib import Path
 from tokenize_keep_symbols import tokenize_en
-from tetrahedron import relative_carve
 from tendency import Tendency, TendencyMemory, Turn
 from initial_learning import load_documents
 
+VERSION = "0.9"
+
+_BOARD_ROWS = (
+    "混沌 真実 価値 概念 本質 未知 意味 構造 現象",
+    "競技 捜査 経済 芸術 哲学 分野 文学 数学 科学",
+    "実力 記録 貨幣 作品 命題 保存 小説 公式 論文",
+    "嫌悪 驚愕 欲望 激情 混乱 感情 不安 拒絶 恐怖",
+    "矛盾 不和 掠奪 洗脳 支配 妨害 回避 固定 汚染",
+    "挑戦 推理 文脈 思索 構築 分析 想像 計算 観測",
+    "変化 参照 評価 表現 提示 行動 交流 証明 確認",
+    "運動 披露 格付 成熟 定義 利用 伝達 学習 開発",
+    "決着 解決 取引 感動 統治 結果 安心 安定 対処",
+    "chaos truth value concept essence unknown meaning structure phenomenon",
+    "contest investigation economy art philosophy field literature mathematics science",
+    "ability record currency work proposition preservation novel formula paper",
+    "aversion astonishment desire passion confusion emotion anxiety rejection fear",
+    "contradiction discord plunder brainwashing domination obstruction avoidance fixation contamination",
+    "challenge reasoning context contemplation construction analysis imagination calculation observation",
+    "change reference evaluation expression presentation action exchange proof confirmation",
+    "movement disclosure rating maturity definition use transmission learning development",
+    "settlement resolution transaction inspiration governance result relief stability coping",
+)
+COORD = {}
+for _r, _row in enumerate(_BOARD_ROWS):
+    for _c, _w in enumerate(_row.split()):
+        COORD[_w] = (_r % 9, _c)
+
+def chain_movement(tokens):
+    pts = [COORD[t] for t in tokens if t in COORD]
+    if not pts:
+        return {"centroid": None, "row_transitions": [], "path_length": 0.0,
+                "direction": None}
+    cy = sum(p[0] for p in pts) / len(pts)
+    cx = sum(p[1] for p in pts) / len(pts)
+    path = sum(math.hypot(pts[i+1][0]-pts[i][0], pts[i+1][1]-pts[i][1])
+               for i in range(len(pts)-1))
+    rows = [pts[i+1][0]-pts[i][0] for i in range(len(pts)-1)]
+    direction = None
+    if len(pts) >= 2:
+        direction = [pts[-1][0]-pts[0][0], pts[-1][1]-pts[0][1]]
+    return {"centroid": [cy, cx], "row_transitions": rows,
+            "path_length": path, "direction": direction}
+
+class Links:
+    """Directed adjacency: links[a][b] = strength."""
+    def __init__(self):
+        self.adj = defaultdict(dict)
+        self.strongest = 1.0
+        self.count = 0
+    def add(self, a, b, v):
+        if b not in self.adj[a]:
+            self.count += 1
+        self.adj[a][b] = v
+        if v > self.strongest:
+            self.strongest = v
+    def carve(self, pairs):
+        step = 0.1 * self.strongest
+        for a, b in pairs:
+            if a == b:
+                continue
+            cur = self.adj[a].get(b)
+            if cur is None:
+                self.count += 1
+                cur = 0.0
+            v = cur * 0.99 + step
+            self.adj[a][b] = v
+            if v > self.strongest:
+                self.strongest = v
+    def neighbours(self, a):
+        return self.adj.get(a, {})
+    def to_list(self):
+        return [[a, b, v] for a, d in self.adj.items() for b, v in d.items()]
+
 def load_state(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    links = {}
-    for (a, b), v in data["foundation"]["links"]:
-        links[tuple(sorted((a, b)))] = v
-    return data, links
+    links = Links()
+    directed = data.get("version") == VERSION
+    for a, b, v in data["foundation"]["links"]:
+        links.add(a, b, v)
+        if not directed:
+            links.add(b, a, v)
+    memory = TendencyMemory()
+    saved = data.get("tendency_memory") or {}
+    for a, b, v in saved.get("weights", []):
+        memory.weights[tuple(sorted((a, b)))] = v
+    for h in saved.get("history", []):
+        memory.tendency_history.append(
+            Turn(h["speaker"], h["text"], Tendency(**h["tendency"])))
+    return data, links, memory
 
-def save_state(path, data, links):
-    data["foundation"]["links"] = [[list(k), v] for k, v in sorted(links.items(), key=lambda kv: -kv[1])]
-    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+def save_state(path, data, links, memory, movement_log):
+    data["version"] = VERSION
+    data["foundation"]["links"] = links.to_list()
+    data["tendency_memory"] = {
+        "weights": [[a, b, v] for (a, b), v in memory.weights.items()],
+        "history": [{"speaker": t.speaker, "text": t.text,
+                     "tendency": vars(t.tendency)}
+                    for t in memory.tendency_history[-200:]],
+    }
+    data["movement_log"] = movement_log[-1000:]
+    Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-def cycle(text, center, links, memory):
+def cycle(text, center, links, memory, movement_log):
     tokens = tokenize_en(text)
-    pairs = list(zip(tokens, tokens[1:])) + [(center, t) for t in tokens if t != center]
-    relative_carve(links, pairs)
+    pairs = list(zip(tokens, tokens[1:]))
+    pairs += [(center, t) for t in tokens if t != center]
+    links.carve(pairs)
     memory.interact(Turn("other", text, Tendency(standpoint="other")), tokens)
-    candidates = []
-    for t in tokens:
-        for (a, b), v in links.items():
-            if a == t and b != center:
-                candidates.append((b, v))
-            elif b == t and a != center:
-                candidates.append((a, v))
-    candidates.sort(key=lambda kv: -kv[1])
-    seen, reply = set(), []
-    for w, v in candidates:
-        if w not in seen and w not in tokens:
-            seen.add(w); reply.append(w)
-        if len(reply) >= 8:
+    move = chain_movement(tokens)
+    movement_log.append(move)
+    recent_dir = None
+    for m in reversed(movement_log):
+        if m["direction"] and m["direction"] != [0, 0]:
+            recent_dir = m["direction"]
             break
+    last_pt = None
+    for t in reversed(tokens):
+        if t in COORD:
+            last_pt = COORD[t]
+            break
+    scores = {}
+    token_set = set(tokens)
+    for t in tokens:
+        for b, v in links.neighbours(t).items():
+            if b == center or b in token_set:
+                continue
+            score = v
+            if recent_dir and last_pt and b in COORD:
+                dy = COORD[b][0] - last_pt[0]
+                dx = COORD[b][1] - last_pt[1]
+                norm = math.hypot(dy, dx) or 1.0
+                dnorm = math.hypot(recent_dir[0], recent_dir[1]) or 1.0
+                cos = (dy*recent_dir[0] + dx*recent_dir[1]) / (norm*dnorm)
+                score = v * (1.0 + 0.5 * cos)
+            if score > scores.get(b, -1):
+                scores[b] = score
+    reply = [w for w, _ in sorted(scores.items(), key=lambda kv: -kv[1])[:8]]
     if reply:
-        relative_carve(links, list(zip(reply, reply[1:])))
-        memory.interact(Turn(center, " ".join(reply), Tendency(standpoint=center)), reply)
+        links.carve(list(zip(reply, reply[1:])))
+        memory.interact(Turn(center, " ".join(reply),
+                             Tendency(standpoint=center)), reply)
+        movement_log.append(chain_movement(reply))
     return reply
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--state", default="state/foundation.json")
     p.add_argument("--once", default=None)
-    p.add_argument("--auto", action="store_true", help="automatic learning over documents/")
+    p.add_argument("--auto", action="store_true")
     p.add_argument("--documents", default="documents")
     p.add_argument("--epochs", type=int, default=1)
+    p.add_argument("--save-every", type=int, default=20)
     args = p.parse_args()
-    data, links = load_state(args.state)
+    data, links, memory = load_state(args.state)
     center = data["foundation"]["center"]
-    memory = TendencyMemory()
-    print(f"ordinary learning: center={center} links={len(links)}")
+    movement_log = data.get("movement_log", [])
+    print(f"ordinary learning v{VERSION}: center={center} links={links.count}")
     if args.auto:
         texts = load_documents(args.documents)
         for epoch in range(1, args.epochs + 1):
             for idx, text in enumerate(texts, 1):
                 words = text.split()
-                chunks = [" ".join(words[i:i+200]) for i in range(0, len(words), 200)] or [text]
+                chunks = [" ".join(words[i:i+200])
+                          for i in range(0, len(words), 200)] or [text]
                 for chunk in chunks:
-                    cycle(chunk, center, links, memory)
-                print(f"epoch {epoch} [{idx}/{len(texts)}] links={len(links)}", flush=True)
-                save_state(args.state, data, links)
-        print("automatic learning done, links:", len(links))
+                    cycle(chunk, center, links, memory, movement_log)
+                print(f"epoch {epoch} [{idx}/{len(texts)}] links={links.count}",
+                      flush=True)
+                if idx % args.save_every == 0:
+                    save_state(args.state, data, links, memory, movement_log)
+            save_state(args.state, data, links, memory, movement_log)
+        print("automatic learning done, links:", links.count)
         return 0
     if args.once:
-        print("reply candidates:", cycle(args.once, center, links, memory))
-        save_state(args.state, data, links)
+        print("reply candidates:",
+              cycle(args.once, center, links, memory, movement_log))
+        save_state(args.state, data, links, memory, movement_log)
         return 0
     while True:
         try:
@@ -85,8 +204,9 @@ def main():
             break
         if not text or text in ("quit", "exit"):
             break
-        print(" ".join(cycle(text, center, links, memory)) or "(no trace yet)")
-        save_state(args.state, data, links)
+        print(" ".join(cycle(text, center, links, memory, movement_log))
+              or "(no trace yet)")
+        save_state(args.state, data, links, memory, movement_log)
     return 0
 
 if __name__ == "__main__":
