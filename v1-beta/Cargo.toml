@@ -1,0 +1,13 @@
+[package]
+name = "r17"
+version = "1.0.0-beta.1"
+edition = "2021"
+
+[features]
+default = []
+# GPU is an optional accelerator, never a requirement and never exclusive.
+# The CPU path is the base; enabling this feature only adds a backend hook.
+gpu = []
+
+[profile.release]
+opt-level = 3
