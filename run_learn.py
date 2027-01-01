@@ -18,6 +18,7 @@ from pathlib import Path
 from tokenize_keep_symbols import tokenize_en
 from tendency import Tendency, TendencyMemory, Turn
 from initial_learning import load_documents
+from concept_placeholder import PlaceholderBook
 
 VERSION = "0.9"
 
@@ -107,9 +108,10 @@ def load_state(path):
     for h in saved.get("history", []):
         memory.tendency_history.append(
             Turn(h["speaker"], h["text"], Tendency(**h["tendency"])))
-    return data, links, memory
+    book = PlaceholderBook(data.get("placeholders"))
+    return data, links, memory, book
 
-def save_state(path, data, links, memory, movement_log):
+def save_state(path, data, links, memory, movement_log, book=None):
     data["version"] = VERSION
     data["foundation"]["links"] = links.to_list()
     data["tendency_memory"] = {
@@ -119,14 +121,20 @@ def save_state(path, data, links, memory, movement_log):
                     for t in memory.tendency_history[-200:]],
     }
     data["movement_log"] = movement_log[-1000:]
+    if book is not None:
+        data["placeholders"] = book.to_list()[-1000:]
     Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-def cycle(text, center, links, memory, movement_log):
+def cycle(text, center, links, memory, movement_log, book=None):
     tokens = tokenize_en(text)
     pairs = list(zip(tokens, tokens[1:]))
     pairs += [(center, t) for t in tokens if t != center]
     links.carve(pairs)
     memory.interact(Turn("other", text, Tendency(standpoint="other")), tokens)
+    if book is not None:
+        for t in tokens:
+            if t not in COORD and t.isalpha() and len(book.items) < 1000:
+                book.place(t, context=text[:80])
     move = chain_movement(tokens)
     movement_log.append(move)
     recent_dir = None
@@ -153,6 +161,8 @@ def cycle(text, center, links, memory, movement_log):
                 dnorm = math.hypot(recent_dir[0], recent_dir[1]) or 1.0
                 cos = (dy*recent_dir[0] + dx*recent_dir[1]) / (norm*dnorm)
                 score = v * (1.0 + 0.5 * cos)
+                if cos < -0.5 and book is not None and len(book.items) < 1000:
+                    book.mark_shifted(b, context="movement mismatch")
             if score > scores.get(b, -1):
                 scores[b] = score
     reply = [w for w, _ in sorted(scores.items(), key=lambda kv: -kv[1])[:8]]
@@ -172,7 +182,7 @@ def main():
     p.add_argument("--epochs", type=int, default=1)
     p.add_argument("--save-every", type=int, default=20)
     args = p.parse_args()
-    data, links, memory = load_state(args.state)
+    data, links, memory, book = load_state(args.state)
     center = data["foundation"]["center"]
     movement_log = data.get("movement_log", [])
     print(f"ordinary learning v{VERSION}: center={center} links={links.count}")
@@ -184,18 +194,18 @@ def main():
                 chunks = [" ".join(words[i:i+200])
                           for i in range(0, len(words), 200)] or [text]
                 for chunk in chunks:
-                    cycle(chunk, center, links, memory, movement_log)
+                    cycle(chunk, center, links, memory, movement_log, book)
                 print(f"epoch {epoch} [{idx}/{len(texts)}] links={links.count}",
                       flush=True)
                 if idx % args.save_every == 0:
-                    save_state(args.state, data, links, memory, movement_log)
-            save_state(args.state, data, links, memory, movement_log)
+                    save_state(args.state, data, links, memory, movement_log, book)
+            save_state(args.state, data, links, memory, movement_log, book)
         print("automatic learning done, links:", links.count)
         return 0
     if args.once:
         print("reply candidates:",
-              cycle(args.once, center, links, memory, movement_log))
-        save_state(args.state, data, links, memory, movement_log)
+              cycle(args.once, center, links, memory, movement_log, book))
+        save_state(args.state, data, links, memory, movement_log, book)
         return 0
     while True:
         try:
@@ -204,9 +214,9 @@ def main():
             break
         if not text or text in ("quit", "exit"):
             break
-        print(" ".join(cycle(text, center, links, memory, movement_log))
+        print(" ".join(cycle(text, center, links, memory, movement_log, book))
               or "(no trace yet)")
-        save_state(args.state, data, links, memory, movement_log)
+        save_state(args.state, data, links, memory, movement_log, book)
     return 0
 
 if __name__ == "__main__":
