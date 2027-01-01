@@ -131,11 +131,14 @@ def cycle(text, center, links, memory, movement_log, book=None):
     pairs += [(center, t) for t in tokens if t != center]
     links.carve(pairs)
     memory.interact(Turn("other", text, Tendency(standpoint="other")), tokens)
+    move = chain_movement(tokens)
     if book is not None:
+        path = {"direction": move["direction"],
+                "centroid": move["centroid"],
+                "row_transitions": move["row_transitions"]}
         for t in tokens:
             if t not in COORD and t.isalpha() and len(book.items) < 1000:
-                book.place(t, context=text[:80])
-    move = chain_movement(tokens)
+                book.place(t, context=text[:80], path=path)
     movement_log.append(move)
     recent_dir = None
     for m in reversed(movement_log):
@@ -162,7 +165,7 @@ def cycle(text, center, links, memory, movement_log, book=None):
                 cos = (dy*recent_dir[0] + dx*recent_dir[1]) / (norm*dnorm)
                 score = v * (1.0 + 0.5 * cos)
                 if cos < -0.5 and book is not None and len(book.items) < 1000:
-                    book.mark_shifted(b, context="movement mismatch")
+                    book.mark_shifted(b, context="movement mismatch", path={"direction": [dy, dx]})
             if score > scores.get(b, -1):
                 scores[b] = score
     reply = [w for w, _ in sorted(scores.items(), key=lambda kv: -kv[1])[:8]]

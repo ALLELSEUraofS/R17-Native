@@ -32,11 +32,18 @@ class PlaceholderBook:
             n = int(item["id"][1:]) if item["id"][1:].isdigit() else 0
             self.counter = max(self.counter, n)
 
-    def place(self, base, context=""):
-        """Secure a place for an unknown concept with a provisional name."""
+    def place(self, base, context="", path=None):
+        """Secure a place for an unknown concept with a provisional name.
+        Same notation arriving by a different path/direction is a
+        different provisional concept; the board match history (path)
+        is what separates them, kept during the conversation."""
         for item in self.items.values():
             if item["base"] == base and item["status"] == "provisional":
-                return item
+                if path is None or item.get("path") == path:
+                    return item
+                # same word, different direction: mark shifted, keep both
+                item["shifted_mark"] = True
+                break
         self.counter += 1
         item = {
             "id": f"X{self.counter}",
@@ -47,6 +54,7 @@ class PlaceholderBook:
             "status": "provisional",
             "formal": False,
             "shifted_mark": False,
+            "path": path,
             "history": [base],
         }
         self.items[item["id"]] = item
@@ -60,10 +68,10 @@ class PlaceholderBook:
         item["near_names"] = near_names(new_name)
         return item
 
-    def mark_shifted(self, word, context=""):
+    def mark_shifted(self, word, context="", path=None):
         """Mark an existing word as possibly shifted in meaning.
         The word itself is not renamed; only the mark is recorded."""
-        item = self.place(word, context=context)
+        item = self.place(word, context=context, path=path)
         item["shifted_mark"] = True
         return item
 
