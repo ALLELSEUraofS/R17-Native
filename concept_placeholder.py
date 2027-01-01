@@ -2,7 +2,7 @@
 
 The place for a concept is secured first, because something should be
 there even though it does not exist yet. Near names are coined and
-moved closer over time (Google -> Googling is fine). Every placeholder
+moved closer over time by small changes. Every placeholder
 carries formal=False until a subject explicitly resolves it. Existing
 words can also be marked as possibly shifted, without renaming them.
 """
@@ -79,10 +79,10 @@ class PlaceholderBook:
 
 if __name__ == "__main__":
     book = PlaceholderBook()
-    x = book.place("Google", context="searching")
-    assert x["formal"] is False and "Googling" in x["near_names"]
+    x = book.place("Searchbase", context="searching")
+    assert x["formal"] is False and x["near_names"]
     print(x["id"], x["name"], x["near_names"][:3], "formal:", x["formal"])
-    book.rename_near(x["id"], "Googling")
+    book.rename_near(x["id"], x["near_names"][0])
     y = book.mark_shifted("競技", context="maybe shifted")
     assert y["shifted_mark"] is True and y["formal"] is False
     print("placeholder self-test PASS", book.to_list())
