@@ -12,6 +12,7 @@
 ## 先に読む
 
 - README.md / 歴史的 README
+- [開発主体の尊重・協力・公開方針（日本語）](docs/DEVELOPMENT-PARTICIPATION.ja.md) / [English](docs/DEVELOPMENT-PARTICIPATION.en.md)
 - arrow_v30/DESIGN.md と core.py / parser.py / bridge.py
 - legacy/ 内の原典と既存実装、TNS、PCS、DSG、CCE、旧 Arrow 経路
 - [OS 30 基盤構造図](https://github.com/ALLELSEUraofS/e-Knockmate-OS/blob/work/os-v30/docs/e-Knockmate-OS30-CCE-Arrow.svg)
